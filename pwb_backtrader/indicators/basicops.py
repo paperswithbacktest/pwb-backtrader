@@ -388,6 +388,14 @@ class ExponentialSmoothing(Average):
       - a series without leading NaN is unchanged, bit for bit; a NaN after
         the first value is carried from then on, as before. Only NaN counts
         as missing (an infinite value is a value).
+      - not exactly the cut series for what reads the previous close:
+        ``max(high, nan)`` keeps ``high``, so the true range of the data's
+        first bar is ``high - low`` and ATR, DMI/ADX and their kin seed one
+        bar earlier than on the series cut at that bar (ADX: several points
+        apart at first, converging; already so on master with one leading
+        NaN, where nothing stayed NaN). KAMA with a single leading NaN gives
+        its first value one bar early, as on master; its values are the cut
+        series' from the cut series' first value.
 
     See also:
       - https://en.wikipedia.org/wiki/Exponential_smoothing
