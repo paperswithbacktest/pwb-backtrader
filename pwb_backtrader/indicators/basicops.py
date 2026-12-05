@@ -374,11 +374,40 @@ class ExponentialSmoothing(Average):
     Formula:
       - av = prev * (1 - alpha) + data * alpha
 
+    Data starting late (pwb fork):
+      - if the data is NaN on the bar of its first value (a feed listed
+        after the start of the panel, whose leading bars carry no price; the
+        first bar, or the input indicator's minimum period), the smoothing
+        waits for its first value: NaN, then the seed (the simple average of
+        the last ``period`` values) as many bars after that first value as on
+        a series without leading NaN, then the formula above. The result is
+        the smoothing of the series that starts on its first value, and only
+        past bars are read. Without this the NaN seed was carried to the end
+        of the run (EMA, SMMA and everything built on them: RSI, ATR, MACD,
+        DMI/ADX, KAMA ...).
+      - a series without leading NaN is unchanged, bit for bit; a NaN after
+        the first value is carried from then on, as before. Only NaN counts
+        as missing (an infinite value is a value).
+      - not exactly the cut series for what reads the previous close:
+        ``max(high, nan)`` keeps ``high``, so the true range of the data's
+        first bar is ``high - low`` and ATR, DMI/ADX and their kin seed one
+        bar earlier than on the series cut at that bar (ADX: several points
+        apart at first, converging; already so on master with one leading
+        NaN, where nothing stayed NaN). KAMA with a single leading NaN gives
+        its first value one bar early, as on master; its values are the cut
+        series' from the cut series' first value.
+
     See also:
       - https://en.wikipedia.org/wiki/Exponential_smoothing
     '''
     alias = ('ExpSmoothing',)
     params = (('alpha', None),)
+
+    # bars seen since the data's first value while waiting for a late seed in
+    # next mode (None: not waiting); bar of the late seed in once mode
+    _wait = None
+    _need = None
+    _seedat = None
 
     def __init__(self):
         self.alpha = self.p.alpha
@@ -389,22 +418,78 @@ class ExponentialSmoothing(Average):
 
         super(ExponentialSmoothing, self).__init__()
 
+    def _firstbar(self):
+        # the bar of the data's first value on a series without leading NaN
+        return max(0, getattr(self.data, '_minperiod', 1) - 1)
+
     def nextstart(self):
         # Fetch the seed value from the base class calculation
         super(ExponentialSmoothing, self).next()
+        self._wait = None
+        # bars from the data's first value to the seed, both included
+        need = len(self) - self._firstbar()
+        window = self.data.get(size=need)
+        if len(window) == need and window[0] != window[0]:  # late data
+            seen = [j for j, v in enumerate(window) if v == v]
+            self._need = need
+            self._wait = need - seen[0] if seen else 0
+
+    def _late_next(self):
+        # next mode, data starting late: count the bars since its first value,
+        # NaN until the seed is as far from it as on a series without NaN
+        if self._wait or self.data[0] == self.data[0]:
+            self._wait += 1
+        if self._wait < self._need:
+            self.line[0] = float('nan')
+            return
+        self._wait = None
+        super(ExponentialSmoothing, self).next()  # the seed
 
     def next(self):
+        if self._wait is not None:
+            return self._late_next()
         self.line[0] = self.line[-1] * self.alpha1 + self.data[0] * self.alpha
 
     def oncestart(self, start, end):
         # Fetch the seed value from the base class calculation
         super(ExponentialSmoothing, self).once(start, end)
+        self._seedat = None
+        darray = self.data.array
+        first = self._firstbar()
+        if first < len(darray) and darray[first] != darray[first]:
+            # late data: the seed comes as many bars after its first value
+            # as it does on a series without leading NaN
+            n = len(darray)
+            s = first
+            while s < n and darray[s] != darray[s]:
+                s += 1
+            self._seedat = start + s - first
+
+    def _late_seed(self, start, end):
+        # once mode, data starting late: NaN up to the seed bar, then the seed.
+        # Returns the bar the recursion starts from (beyond ``end`` if none)
+        larray = self.line.array
+        seedat = self._seedat
+        nan = float('nan')
+        for i in range(start, min(seedat, end)):
+            larray[i] = nan
+        if seedat < end:
+            period = self.p.period
+            darray = self.data.array
+            larray[seedat] = \
+                math.fsum(darray[seedat - period + 1:seedat + 1]) / period
+        return seedat + 1
 
     def once(self, start, end):
         darray = self.data.array
         larray = self.line.array
         alpha = self.alpha
         alpha1 = self.alpha1
+
+        if self._seedat is not None:
+            start = self._late_seed(start, end)
+            if start > end:  # no seed within the data
+                return
 
         # Seed value from SMA calculated with the call to oncestart
         prev = larray[start - 1]
@@ -440,6 +525,8 @@ class ExponentialSmoothingDynamic(ExponentialSmoothing):
         self.lines[0].incminperiod(minperioddiff)
 
     def next(self):
+        if self._wait is not None:
+            return self._late_next()
         self.line[0] = \
             self.line[-1] * self.alpha1[0] + self.data[0] * self.alpha[0]
 
@@ -448,6 +535,11 @@ class ExponentialSmoothingDynamic(ExponentialSmoothing):
         larray = self.line.array
         alpha = self.alpha.array
         alpha1 = self.alpha1.array
+
+        if self._seedat is not None:
+            start = self._late_seed(start, end)
+            if start > end:  # no seed within the data
+                return
 
         # Seed value from SMA calculated with the call to oncestart
         prev = larray[start - 1]
