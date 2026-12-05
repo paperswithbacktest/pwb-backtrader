@@ -1,3 +1,17 @@
+1.9.78.126:
+  - pwb-backtrader#2 ExponentialSmoothing waits for the data's first value:
+    on a feed that starts late (NaN before its first real bar) EMA, SMMA and
+    everything built on them (RSI, ATR, MACD, DMI/ADX, KAMA) stayed NaN for
+    the whole run; the smoothing now seeds as many bars after the data's
+    first value as on a series without leading NaN, on past bars only, in
+    once and next modes. A series without leading NaN is unchanged bit for
+    bit. ATR, DMI/ADX and KAMA seed one bar early on such a late feed.
+  - README: freeze notice names 1.9.78.126 as the last version
+
+1.9.78.125:
+  - pwb-backtrader fork (Papers With Backtest), published on PyPI as
+    pwb-backtrader, imported as backtrader
+
 1.9.78.123:
   - PR#479 Fix errors for simulated orders
 1.9.77.123:
